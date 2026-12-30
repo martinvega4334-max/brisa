@@ -3,7 +3,7 @@
   "gd": {
     "android": "2.2091"
   },
-  "version": "v0.1.0",
+  "version": "v0.2.0",
   "id": "martinvega4334-max.brisa",
   "name": "Brisa",
   "developer": "martinvega4334-max",
@@ -77,6 +77,48 @@
       "default": 100,
       "min": 30,
       "max": 300,
+      "control": {
+        "slider": true,
+        "input": true
+      }
+    },
+    "layout": {
+      "type": "bool",
+      "name": "Modo layout",
+      "default": false
+    },
+    "maximo-layout": {
+      "type": "bool",
+      "name": "Máximo rendimiento + Layout",
+      "default": false
+    },
+    "resolucion": {
+      "type": "bool",
+      "name": "Resolución baja (no quita efectos)",
+      "default": false
+    },
+    "escala": {
+      "type": "int",
+      "name": "Resolución (%)",
+      "default": 70,
+      "min": 40,
+      "max": 100,
+      "control": {
+        "slider": true,
+        "input": true
+      }
+    },
+    "nitidez": {
+      "type": "bool",
+      "name": "Filtro de nitidez (usa resolución baja)",
+      "default": false
+    },
+    "fuerza": {
+      "type": "int",
+      "name": "Fuerza de nitidez (%)",
+      "default": 50,
+      "min": 0,
+      "max": 100,
       "control": {
         "slider": true,
         "input": true
