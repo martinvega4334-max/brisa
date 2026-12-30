@@ -18,13 +18,13 @@ static bool on(char const* name) {
     return Mod::get()->getSettingValue<bool>(name);
 }
 
+static bool layoutActivo() {
+    return on("layout") || on("maximo-layout");
+}
+
 // Un efecto se apaga con su interruptor o con Máximo rendimiento
 static bool quitar(char const* name) {
     return on("maximo") || layoutActivo() || on(name);
-}
-
-static bool layoutActivo() {
-    return on("layout") || on("maximo-layout");
 }
 
 static int num(char const* name) {
