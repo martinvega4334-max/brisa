@@ -2,6 +2,7 @@
 #include <Geode/modify/CCCircleWave.hpp>
 #include <Geode/modify/CCMotionStreak.hpp>
 #include <Geode/modify/CCParticleSystemQuad.hpp>
+#include <Geode/modify/CCRenderTexture.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/ShaderLayer.hpp>
@@ -19,7 +20,11 @@ static bool on(char const* name) {
 
 // Un efecto se apaga con su interruptor o con Máximo rendimiento
 static bool quitar(char const* name) {
-    return on("maximo") || on("maximo-layout") || on(name);
+    return on("maximo") || layoutActivo() || on(name);
+}
+
+static bool layoutActivo() {
+    return on("layout") || on("maximo-layout");
 }
 
 static int num(char const* name) {
@@ -47,10 +52,28 @@ class $modify(CCCircleWave) {
     }
 };
 
+// Tamaño reducido en uso (0 si no se está dibujando en pequeño)
+static int g_w = 0, g_h = 0;
+// Se activa si la reducción falla, para no dejar la imagen cortada
+static bool g_fallo = false;
+
+// Si el juego restablece el tamaño de dibujo a mitad de cuadro, se vuelve a reducir
+static void mantenerTamano() {
+    if (g_w > 0) glViewport(0, 0, g_w, g_h);
+}
+
+class $modify(CCRenderTexture) {
+    void end() {
+        CCRenderTexture::end();
+        mantenerTamano();
+    }
+};
+
 class $modify(ShaderLayer) {
     void visit() {
         if (quitar("shaders")) return CCNode::visit();
         ShaderLayer::visit();
+        mantenerTamano();
     }
 };
 
@@ -114,7 +137,7 @@ struct Scaler {
     void begin() {
         active = false;
         bool sharp = on("nitidez");
-        if (!on("resolucion") && !sharp) return;
+        if (g_fallo || (!on("resolucion") && !sharp)) return;
         if (!makeProgram()) return;
         glGetIntegerv(GL_FRAMEBUFFER_BINDING, &oldFbo);
         glGetIntegerv(GL_VIEWPORT, view);
@@ -144,11 +167,20 @@ struct Scaler {
         glViewport(0, 0, w, h);
         glClear(GL_COLOR_BUFFER_BIT);
         active = true;
+        g_w = w;
+        g_h = h;
     }
 
     void end() {
         if (!active) return;
         active = false;
+        g_w = g_h = 0;
+        GLint now[4];
+        glGetIntegerv(GL_VIEWPORT, now);
+        if (now[2] != w || now[3] != h) {
+            g_fallo = true;
+            Notification::create("Brisa: resolución baja desactivada por un fallo", NotificationIcon::Error)->show();
+        }
         glBindFramebuffer(GL_FRAMEBUFFER, oldFbo);
         glViewport(view[0], view[1], view[2], view[3]);
         static const GLfloat pos[] = {-1, -1, 1, -1, -1, 1, 1, 1};
@@ -201,8 +233,9 @@ class $modify(BrisaPlay, PlayLayer) {
     void addObject(GameObject* object) {
         if (quitar("brillo")) object->m_hasNoGlow = true;
         // Layout: oculta lo que solo es decoración
-        if ((on("layout") || on("maximo-layout")) && object->m_objectType == GameObjectType::Decoration) {
+        if (layoutActivo() && (object->m_objectType == GameObjectType::Decoration || object->m_isNoTouch)) {
             object->m_isHide = true;
+            object->m_hasNoGlow = true;
         }
         PlayLayer::addObject(object);
     }
@@ -216,6 +249,11 @@ class $modify(BrisaPlay, PlayLayer) {
 
     void postUpdate(float dt) {
         PlayLayer::postUpdate(dt);
+        // Layout: sin fondo decorativo
+        if (layoutActivo()) {
+            if (m_background) m_background->setVisible(false);
+            if (m_middleground) m_middleground->setVisible(false);
+        }
         if (!m_uiLayer) return;
         if (!this->getChildByID("inicio"_spr)) {
             auto scaler = std::make_shared<Scaler>();
@@ -266,20 +304,84 @@ class $modify(BrisaPlay, PlayLayer) {
     }
 };
 
-// Botón en la pausa para abrir los ajustes
+// Panel rápido con los interruptores principales
+static constexpr char const* kOpciones[][2] = {
+    {"maximo", "Máximo rendimiento"},
+    {"maximo-layout", "Rendimiento + Layout"},
+    {"layout", "Modo layout"},
+    {"resolucion", "Resolución baja"},
+    {"nitidez", "Filtro de nitidez"},
+    {"fps", "Mostrar FPS"},
+};
+
+class BrisaPanel : public geode::Popup {
+public:
+    static BrisaPanel* create() {
+        auto panel = new BrisaPanel();
+        if (panel->setup()) {
+            panel->autorelease();
+            return panel;
+        }
+        delete panel;
+        return nullptr;
+    }
+
+private:
+    bool setup() {
+        if (!Popup::init(280.f, 260.f)) return false;
+        this->setTitle("Brisa");
+        for (int i = 0; i < 6; i++) {
+            float y = 200.f - i * 28.f;
+            auto toggle = CCMenuItemToggler::createWithStandardSprites(
+                this, menu_selector(BrisaPanel::onToggle), 0.65f);
+            toggle->setTag(i);
+            toggle->toggle(on(kOpciones[i][0]));
+            toggle->setPosition({35.f, y});
+            m_buttonMenu->addChild(toggle);
+
+            auto label = CCLabelBMFont::create(kOpciones[i][1], "bigFont.fnt");
+            label->setAnchorPoint({0.f, 0.5f});
+            label->setScale(0.4f);
+            label->setPosition({58.f, y});
+            m_mainLayer->addChild(label);
+        }
+        auto more = CCMenuItemSpriteExtra::create(
+            ButtonSprite::create("Más ajustes"), this, menu_selector(BrisaPanel::onMore));
+        more->setScale(0.7f);
+        more->m_baseScale = 0.7f;
+        more->setPosition({140.f, 25.f});
+        m_buttonMenu->addChild(more);
+        return true;
+    }
+
+    void onToggle(CCObject* sender) {
+        auto toggle = static_cast<CCMenuItemToggler*>(sender);
+        // el estado cambia después de esta función
+        Mod::get()->setSettingValue<bool>(kOpciones[toggle->getTag()][0], !toggle->isToggled());
+        g_fallo = false;
+    }
+
+    void onMore(CCObject*) {
+        openSettingsPopup(Mod::get());
+    }
+};
+
+// Botón propio en el menú de pausa
 class $modify(BrisaPause, PauseLayer) {
     void customSetup() {
         PauseLayer::customSetup();
-        auto menu = this->getChildByID("right-button-menu");
-        if (!menu) return;
+        auto size = CCDirector::get()->getWinSize();
+        auto menu = CCMenu::create();
+        menu->setPosition({0.f, 0.f});
+        menu->setID("menu"_spr);
         auto button = CCMenuItemSpriteExtra::create(
             ButtonSprite::create("BR"), this, menu_selector(BrisaPause::onBrisa));
-        button->setID("ajustes"_spr);
+        button->setPosition({30.f, size.height * 0.78f});
         menu->addChild(button);
-        menu->updateLayout();
+        this->addChild(menu, 100);
     }
 
     void onBrisa(CCObject*) {
-        openSettingsPopup(Mod::get());
+        if (auto panel = BrisaPanel::create()) panel->show();
     }
 };
