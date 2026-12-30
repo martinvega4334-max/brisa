@@ -1,0 +1,86 @@
+{
+  "geode": "6.1.0",
+  "gd": {
+    "android": "2.2091"
+  },
+  "version": "v0.1.0",
+  "id": "martinvega4334-max.brisa",
+  "name": "Brisa",
+  "developer": "martinvega4334-max",
+  "description": "Apaga efectos y muestra los FPS.",
+  "settings": {
+    "maximo": {
+      "type": "bool",
+      "name": "Máximo rendimiento (apaga todos los efectos)",
+      "default": false
+    },
+    "shaders": {
+      "type": "bool",
+      "name": "Quitar shaders",
+      "default": false
+    },
+    "particulas": {
+      "type": "bool",
+      "name": "Quitar partículas",
+      "default": false
+    },
+    "brillo": {
+      "type": "bool",
+      "name": "Quitar brillo (glow)",
+      "default": false
+    },
+    "estelas": {
+      "type": "bool",
+      "name": "Quitar estelas",
+      "default": false
+    },
+    "ondas": {
+      "type": "bool",
+      "name": "Quitar ondas circulares",
+      "default": false
+    },
+    "fps": {
+      "type": "bool",
+      "name": "Mostrar FPS",
+      "default": true
+    },
+    "fps-min": {
+      "type": "bool",
+      "name": "Mostrar FPS mínimos",
+      "default": true
+    },
+    "fps-x": {
+      "type": "int",
+      "name": "FPS: posición horizontal (%)",
+      "default": 2,
+      "min": 0,
+      "max": 100,
+      "control": {
+        "slider": true,
+        "input": true
+      }
+    },
+    "fps-y": {
+      "type": "int",
+      "name": "FPS: posición vertical (%)",
+      "default": 92,
+      "min": 0,
+      "max": 100,
+      "control": {
+        "slider": true,
+        "input": true
+      }
+    },
+    "fps-tam": {
+      "type": "int",
+      "name": "FPS: tamaño (%)",
+      "default": 100,
+      "min": 30,
+      "max": 300,
+      "control": {
+        "slider": true,
+        "input": true
+      }
+    }
+  }
+}
