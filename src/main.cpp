@@ -1,121 +1,136 @@
 #include <Geode/Geode.hpp>
-#include <Geode/modify/GJBaseGameLayer.hpp>
+#include <Geode/modify/CCCircleWave.hpp>
+#include <Geode/modify/CCMotionStreak.hpp>
+#include <Geode/modify/CCParticleSystemQuad.hpp>
+#include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/ShaderLayer.hpp>
+#include <Geode/ui/GeodeUI.hpp>
 #include <algorithm>
-#include <map>
+#include <chrono>
 #include <string>
-#include <vector>
 
 using namespace geode::prelude;
 
-// Grabación: grupos de 3 números (tick al pulsar, tick al soltar, tecla)
-static std::vector<int> g_rec;
-static size_t g_next = 0; // evita usar dos veces el mismo click grabado
-
-struct Pending { int press; int release; bool released; bool sent; int hold; };
-static std::map<int, Pending> g_pending;
-
-static std::string keyFor(PlayLayer* pl) {
-    int id = pl->m_level->m_levelID.value();
-    if (id != 0) return "rec-" + std::to_string(id);
-    return "rec-local-" + std::string(pl->m_level->m_levelName);
+static bool on(char const* name) {
+    return Mod::get()->getSettingValue<bool>(name);
 }
 
-static void save(PlayLayer* pl) {
-    Mod::get()->setSavedValue(keyFor(pl), g_rec);
+// Un efecto se apaga con su interruptor o con Máximo rendimiento
+static bool quitar(char const* name) {
+    return on("maximo") || on(name);
 }
 
-static bool recording(PlayLayer* pl) {
-    return pl->m_isPracticeMode && Mod::get()->getSettingValue<bool>("grabar");
+static int num(char const* name) {
+    return static_cast<int>(Mod::get()->getSettingValue<int64_t>(name));
 }
 
-class $modify(ClickBase, GJBaseGameLayer) {
-    void handleButton(bool down, int button, bool isPlayer1) {
-        auto pl = PlayLayer::get();
-        if (!pl || static_cast<GJBaseGameLayer*>(pl) != this)
-            return GJBaseGameLayer::handleButton(down, button, isPlayer1);
-
-        int now = static_cast<int>(m_gameState.m_currentProgress);
-        int key = button * 2 + (isPlayer1 ? 1 : 0);
-
-        if (recording(pl)) {
-            if (down) {
-                g_rec.insert(g_rec.end(), {now, -1, key});
-            } else {
-                for (int i = static_cast<int>(g_rec.size()) - 3; i >= 0; i -= 3) {
-                    if (g_rec[i + 2] == key && g_rec[i + 1] < 0) { g_rec[i + 1] = now; break; }
-                }
-            }
-            save(pl);
-        } else if (Mod::get()->getSettingValue<bool>("activado")) {
-            auto it = g_pending.find(key);
-            if (down && it == g_pending.end()) {
-                int window = static_cast<int>(Mod::get()->getSettingValue<int64_t>("ticks"));
-                for (size_t i = g_next; i + 2 < g_rec.size(); i += 3) {
-                    int target = g_rec[i];
-                    if (g_rec[i + 2] != key || target < now) continue;
-                    if (target - now > window) break;
-                    g_next = i + 3;
-                    if (target == now) break;
-                    int hold = g_rec[i + 1] < 0 ? 1 : std::max(1, g_rec[i + 1] - target);
-                    g_pending[key] = {target, 0, false, false, hold};
-                    return; // click adelantado: se retiene
-                }
-            } else if (!down && it != g_pending.end()) {
-                if (!it->second.sent) {
-                    // soltó antes de que saliera: se usa la duración grabada
-                    it->second.released = true;
-                    return;
-                }
-                g_pending.erase(it);
-            }
-        }
-        GJBaseGameLayer::handleButton(down, button, isPlayer1);
-    }
-
-    void processCommands(float dt, bool isHalfTick, bool isLastTick) {
-        auto pl = PlayLayer::get();
-        if (pl && static_cast<GJBaseGameLayer*>(pl) == this) {
-            int now = static_cast<int>(m_gameState.m_currentProgress);
-            for (auto it = g_pending.begin(); it != g_pending.end();) {
-                auto& p = it->second;
-                int key = it->first;
-                if (!p.sent && now >= p.press) {
-                    GJBaseGameLayer::handleButton(true, key / 2, key % 2);
-                    p.sent = true;
-                    p.release = now + p.hold;
-                } else if (p.sent && p.released && now >= p.release) {
-                    GJBaseGameLayer::handleButton(false, key / 2, key % 2);
-                    it = g_pending.erase(it);
-                    continue;
-                }
-                ++it;
-            }
-        }
-        GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
+class $modify(CCParticleSystemQuad) {
+    void draw() {
+        if (PlayLayer::get() && quitar("particulas")) return;
+        CCParticleSystemQuad::draw();
     }
 };
 
-class $modify(PlayLayer) {
-    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
-        g_rec.clear();
-        g_pending.clear();
-        g_next = 0;
-        if (!PlayLayer::init(level, useReplay, dontCreateObjects)) return false;
-        g_rec = Mod::get()->getSavedValue<std::vector<int>>(keyFor(this));
-        return true;
+class $modify(CCMotionStreak) {
+    void draw() {
+        if (PlayLayer::get() && quitar("estelas")) return;
+        CCMotionStreak::draw();
+    }
+};
+
+class $modify(CCCircleWave) {
+    void draw() {
+        if (PlayLayer::get() && quitar("ondas")) return;
+        CCCircleWave::draw();
+    }
+};
+
+class $modify(ShaderLayer) {
+    void visit() {
+        if (quitar("shaders")) return CCNode::visit();
+        ShaderLayer::visit();
+    }
+};
+
+class $modify(BrisaPlay, PlayLayer) {
+    struct Fields {
+        std::chrono::steady_clock::time_point start;
+        int frames = 0;
+        int min = 0;
+        int windows = 0;
+        bool running = false;
+    };
+
+    void addObject(GameObject* object) {
+        if (quitar("brillo")) object->m_hasNoGlow = true;
+        PlayLayer::addObject(object);
     }
 
     void resetLevel() {
-        g_pending.clear();
         PlayLayer::resetLevel();
-        g_next = 0;
-        if (!recording(this)) return;
-        // borra lo grabado después del punto de reaparición
-        int now = static_cast<int>(m_gameState.m_currentProgress);
-        size_t keep = 0;
-        while (keep + 2 < g_rec.size() && g_rec[keep] < now) keep += 3;
-        g_rec.resize(keep);
-        save(this);
+        m_fields->running = false;
+        m_fields->min = 0;
+        m_fields->windows = 0;
+    }
+
+    void postUpdate(float dt) {
+        PlayLayer::postUpdate(dt);
+        if (!m_uiLayer) return;
+        auto label = static_cast<CCLabelBMFont*>(m_uiLayer->getChildByID("fps"_spr));
+        if (!on("fps")) {
+            if (label) label->removeFromParent();
+            return;
+        }
+        if (!label) {
+            label = CCLabelBMFont::create("FPS: --", "bigFont.fnt");
+            label->setID("fps"_spr);
+            label->setAnchorPoint({0.f, 0.5f});
+            m_uiLayer->addChild(label, 100);
+        }
+        auto size = CCDirector::get()->getWinSize();
+        label->setPosition({size.width * num("fps-x") / 100.f, size.height * num("fps-y") / 100.f});
+        label->setScale(0.4f * num("fps-tam") / 100.f);
+
+        auto now = std::chrono::steady_clock::now();
+        auto& f = *m_fields.self();
+        if (!f.running) {
+            f.running = true;
+            f.start = now;
+            f.frames = 0;
+            return;
+        }
+        f.frames++;
+        float seconds = std::chrono::duration<float>(now - f.start).count();
+        if (seconds < 0.5f) return;
+        // una ventana muy larga viene de una pausa: no se cuenta
+        if (seconds < 1.5f) {
+            int fps = static_cast<int>(f.frames / seconds + 0.5f);
+            // se ignora el primer segundo y medio para el mínimo
+            if (++f.windows > 3) f.min = f.min == 0 ? fps : std::min(f.min, fps);
+            auto text = "FPS: " + std::to_string(fps);
+            if (on("fps-min") && f.min > 0) text += " (min " + std::to_string(f.min) + ")";
+            label->setString(text.c_str());
+        }
+        f.start = now;
+        f.frames = 0;
+    }
+};
+
+// Botón en la pausa para abrir los ajustes
+class $modify(BrisaPause, PauseLayer) {
+    void customSetup() {
+        PauseLayer::customSetup();
+        auto menu = this->getChildByID("right-button-menu");
+        if (!menu) return;
+        auto button = CCMenuItemSpriteExtra::create(
+            ButtonSprite::create("BR"), this, menu_selector(BrisaPause::onBrisa));
+        button->setID("ajustes"_spr);
+        menu->addChild(button);
+        menu->updateLayout();
+    }
+
+    void onBrisa(CCObject*) {
+        openSettingsPopup(Mod::get());
     }
 };
