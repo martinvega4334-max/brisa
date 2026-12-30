@@ -3,7 +3,7 @@
   "gd": {
     "android": "2.2091"
   },
-  "version": "v0.3.0",
+  "version": "v0.4.0",
   "id": "martinvega4334-max.brisa",
   "name": "Brisa",
   "developer": "martinvega4334-max",
@@ -123,6 +123,11 @@
         "slider": true,
         "input": true
       }
+    },
+    "sin-limite": {
+      "type": "bool",
+      "name": "Quitar límite de FPS",
+      "default": false
     }
   }
 }
