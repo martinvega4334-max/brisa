@@ -9,6 +9,7 @@
 #include <Geode/ui/GeodeUI.hpp>
 #include <algorithm>
 #include <chrono>
+#include <dlfcn.h>
 #include <memory>
 #include <string>
 
@@ -29,6 +30,25 @@ static bool quitar(char const* name) {
 
 static int num(char const* name) {
     return static_cast<int>(Mod::get()->getSettingValue<int64_t>(name));
+}
+
+// Quita o devuelve el límite de FPS
+static void aplicarFPS() {
+    static double original = 0.0;
+    bool libre = on("sin-limite");
+    if (!libre && original == 0.0) return;
+    auto director = CCDirector::get();
+    if (libre && original == 0.0) original = director->getAnimationInterval();
+    director->setAnimationInterval(libre ? 1.0 / 1000.0 : original);
+
+    // sincronización vertical de Android (0 = no esperar a la pantalla)
+    if (auto egl = dlopen("libEGL.so", RTLD_NOW)) {
+        auto display = reinterpret_cast<void* (*)()>(dlsym(egl, "eglGetCurrentDisplay"));
+        auto interval = reinterpret_cast<unsigned int (*)(void*, int)>(dlsym(egl, "eglSwapInterval"));
+        if (display && interval) interval(display(), libre ? 0 : 1);
+        dlclose(egl);
+    }
+    if (!libre) original = 0.0;
 }
 
 class $modify(CCParticleSystemQuad) {
@@ -119,7 +139,9 @@ struct Scaler {
                         + texture2D(u_image, v_uv - vec2(u_texel.x, 0.0)).rgb
                         + texture2D(u_image, v_uv + vec2(0.0, u_texel.y)).rgb
                         + texture2D(u_image, v_uv - vec2(0.0, u_texel.y)).rgb;
-                    c = clamp(c + (c * 4.0 - around) * u_sharp, 0.0, 1.0);
+                    vec3 low = max(c - 0.25, 0.0);
+                    vec3 high = min(c + 0.25, 1.0);
+                    c = clamp(c + (c * 4.0 - around) * u_sharp, low, high);
                 }
                 gl_FragColor = vec4(c, 1.0);
             }
@@ -189,7 +211,7 @@ struct Scaler {
         auto id = program->getProgram();
         glUniform1i(glGetUniformLocation(id, "u_image"), 0);
         glUniform2f(glGetUniformLocation(id, "u_texel"), 1.f / w, 1.f / h);
-        float strength = on("nitidez") ? num("fuerza") / 200.f : 0.f;
+        float strength = on("nitidez") ? num("fuerza") / 100.f : 0.f;
         glUniform1f(glGetUniformLocation(id, "u_sharp"), strength);
         ccGLBindTexture2D(tex);
         ccGLBlendFunc(GL_ONE, GL_ZERO);
@@ -242,6 +264,7 @@ class $modify(BrisaPlay, PlayLayer) {
 
     void resetLevel() {
         PlayLayer::resetLevel();
+        aplicarFPS();
         m_fields->running = false;
         m_fields->min = 0;
         m_fields->windows = 0;
@@ -312,6 +335,7 @@ static constexpr char const* kOpciones[][2] = {
     {"resolucion", "Resolución baja"},
     {"nitidez", "Filtro de nitidez"},
     {"fps", "Mostrar FPS"},
+    {"sin-limite", "Sin límite de FPS"},
 };
 
 class BrisaPanel : public geode::Popup {
@@ -330,8 +354,8 @@ private:
     bool setup() {
         if (!Popup::init(280.f, 260.f)) return false;
         this->setTitle("Brisa");
-        for (int i = 0; i < 6; i++) {
-            float y = 200.f - i * 28.f;
+        for (int i = 0; i < 7; i++) {
+            float y = 205.f - i * 26.f;
             auto toggle = CCMenuItemToggler::createWithStandardSprites(
                 this, menu_selector(BrisaPanel::onToggle), 0.65f);
             toggle->setTag(i);
@@ -349,7 +373,7 @@ private:
             ButtonSprite::create("Más ajustes"), this, menu_selector(BrisaPanel::onMore));
         more->setScale(0.7f);
         more->m_baseScale = 0.7f;
-        more->setPosition({140.f, 25.f});
+        more->setPosition({140.f, 22.f});
         m_buttonMenu->addChild(more);
         return true;
     }
@@ -359,6 +383,7 @@ private:
         // el estado cambia después de esta función
         Mod::get()->setSettingValue<bool>(kOpciones[toggle->getTag()][0], !toggle->isToggled());
         g_fallo = false;
+        aplicarFPS();
     }
 
     void onMore(CCObject*) {
